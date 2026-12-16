@@ -57,7 +57,7 @@ pub fn run(options: Options) -> ExitCode {
     results.push(install("bun", &["install", "--force"], options.show_cmd));
 
     // 4. yarn
-    clean(&["node_modules", "yarn.lock"]);
+    clean(&["node_modules", "yarn.lock", ".yarnrc.yml"]);
 
     results.push(install("yarn", &["install"], options.show_cmd));
 
