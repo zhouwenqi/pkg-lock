@@ -154,9 +154,15 @@ try {
     if ($InstallDir -notin $Paths) {
         $NewPath = (@($Paths) + $InstallDir) -join ";"
 
+        # Persist PATH for future terminals
         [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
 
         Write-Info "Added installation directory to user PATH."
+    }
+
+    # Update PATH in the current PowerShell session
+    if (($env:Path -split ";") -notcontains $InstallDir) {
+        $env:Path = "$InstallDir;$env:Path"
     }
 
     Write-Host ""
