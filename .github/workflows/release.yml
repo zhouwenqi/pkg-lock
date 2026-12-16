@@ -38,16 +38,6 @@ jobs:
             archive: tar.gz
             binary: pkg-lock
 
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            archive: tar.gz
-            binary: pkg-lock
-
-          - os: macos-15
-            target: aarch64-apple-darwin
-            archive: tar.gz
-            binary: pkg-lock
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,9 +69,39 @@ jobs:
           name: pkg-lock-${{ matrix.target }}
           path: pkg-lock-${{ matrix.target }}.${{ matrix.archive }}
 
+  build-macos:
+    name: Build macOS ARM64
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Build
+        run: cargo build --release --locked --target aarch64-apple-darwin
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/aarch64-apple-darwin/release/pkg-lock dist/
+          tar -czf pkg-lock-aarch64-apple-darwin.tar.gz -C dist pkg-lock
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: pkg-lock-aarch64-apple-darwin
+          path: pkg-lock-aarch64-apple-darwin.tar.gz
+
   release:
     name: Publish Release
-    needs: build
+    needs:
+      - build
+      - build-macos
     runs-on: ubuntu-latest
 
     steps:
