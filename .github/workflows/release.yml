@@ -43,7 +43,7 @@ jobs:
             archive: tar.gz
             binary: pkg-lock
 
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
             archive: tar.gz
             binary: pkg-lock
