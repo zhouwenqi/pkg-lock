@@ -64,13 +64,13 @@ try {
     Write-Info "Found release $Version."
 
     # Detect architecture
-    $Architecture = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    $Architecture = $env:PROCESSOR_ARCHITECTURE
 
-    switch ($Architecture) {
-        "X64" {
+    switch ($Architecture.ToUpperInvariant()) {
+        "AMD64" {
             $Target = "x86_64-pc-windows-msvc"
         }
-        "Arm64" {
+        "ARM64" {
             $Target = "aarch64-pc-windows-msvc"
         }
         default {
