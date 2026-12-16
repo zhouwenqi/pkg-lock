@@ -2,6 +2,11 @@
 $ErrorActionPreference = "Stop"
 
 $Repo = "zhouwenqi/pkg-lock"
+
+if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    throw "LOCALAPPDATA environment variable is not available."
+}
+
 $InstallDir = Join-Path $env:LOCALAPPDATA "pkg-lock\bin"
 $Version = $env:PKG_LOCK_VERSION
 
@@ -21,73 +26,161 @@ function Write-ErrorMessage($Message) {
 }
 
 try {
-    if (-not $Version) {
+    # Get release information
+    $Headers = @{
+        "Accept" = "application/vnd.github+json"
+        "User-Agent" = "pkg-lock-installer"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Version)) {
         Write-Info "Getting latest release..."
-        $Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
-        $Version = $Release.tag_name
+
+        $ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
     }
     else {
+        $Version = $Version.Trim()
+
         if ($Version -notmatch '^v') {
             $Version = "v$Version"
         }
 
-        $Release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/$Version"
+        Write-Info "Getting release $Version..."
+
+        $ApiUrl = "https://api.github.com/repos/$Repo/releases/tags/$Version"
     }
 
-    $Architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    $Release = Invoke-RestMethod -Uri $ApiUrl -Headers $Headers
+
+    if (-not $Release) {
+        throw "GitHub API returned an empty release response."
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Release.tag_name)) {
+        throw "Release tag_name is missing. Check whether the GitHub Release exists."
+    }
+
+    $Version = $Release.tag_name
+
+    Write-Info "Found release $Version."
+
+    # Detect architecture
+    $Architecture = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
 
     switch ($Architecture) {
-        "X64"   { $Target = "x86_64-pc-windows-msvc" }
-        "Arm64" { $Target = "aarch64-pc-windows-msvc" }
-        default { throw "Unsupported architecture: $Architecture" }
+        "X64" {
+            $Target = "x86_64-pc-windows-msvc"
+        }
+        "Arm64" {
+            $Target = "aarch64-pc-windows-msvc"
+        }
+        default {
+            throw "Unsupported Windows architecture: $Architecture"
+        }
     }
 
+    # Find release asset
     $AssetName = "pkg-lock-$Target.zip"
-    $Asset = $Release.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
+
+    if (-not $Release.assets) {
+        throw "No assets found in release $Version."
+    }
+
+    $Asset = $Release.assets |
+        Where-Object { $_.name -eq $AssetName } |
+        Select-Object -First 1
 
     if (-not $Asset) {
         throw "Release asset not found: $AssetName"
     }
 
+    if ([string]::IsNullOrWhiteSpace($Asset.browser_download_url)) {
+        throw "Download URL is missing for asset: $AssetName"
+    }
+
+    # Prepare temporary directory
     $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
-    New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
+    $ExtractDir = Join-Path $TempDir "extract"
+
+    New-Item -ItemType Directory -Path $ExtractDir -Force | Out-Null
 
     try {
         $ZipFile = Join-Path $TempDir $AssetName
 
+        # Download
         Write-Info "Downloading $AssetName..."
-        Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $ZipFile
 
+        Invoke-WebRequest `
+            -Uri $Asset.browser_download_url `
+            -Headers $Headers `
+            -OutFile $ZipFile
+
+        if (-not (Test-Path $ZipFile)) {
+            throw "Download failed: archive file does not exist."
+        }
+
+        # Extract
+        Write-Info "Extracting archive..."
+
+        Expand-Archive -Path $ZipFile -DestinationPath $ExtractDir -Force
+
+        $Executable = Join-Path $ExtractDir "pkg-lock.exe"
+
+        if (-not (Test-Path $Executable)) {
+            throw "Executable pkg-lock.exe not found in downloaded archive."
+        }
+
+        # Install
         Write-Info "Installing to $InstallDir..."
+
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 
-        Expand-Archive -Path $ZipFile -DestinationPath $TempDir -Force
-
-        Copy-Item (Join-Path $TempDir "pkg-lock.exe") $InstallDir -Force
+        Copy-Item -Path $Executable -Destination $InstallDir -Force
 
     }
     finally {
         Remove-Item $TempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
+    # Update user PATH
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $Paths = @($UserPath -split ";" | Where-Object { $_ })
+
+    if ([string]::IsNullOrWhiteSpace($UserPath)) {
+        $Paths = @()
+    }
+    else {
+        $Paths = @($UserPath -split ";" | Where-Object { $_ })
+    }
 
     if ($InstallDir -notin $Paths) {
         $NewPath = (@($Paths) + $InstallDir) -join ";"
+
         [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
+
         Write-Info "Added installation directory to user PATH."
     }
 
+    Write-Host ""
     Write-Success "pkg-lock $Version installed successfully!"
     Write-Host ""
     Write-Host "Installation directory: $InstallDir"
     Write-Host "Run: pkg-lock --help"
     Write-Host ""
+
     Write-Info "Restart your terminal to use pkg-lock."
 
 }
 catch {
-    Write-ErrorMessage $_.Exception.Message
+    $ErrorRecord = $_
+
+    Write-Host ""
+    Write-ErrorMessage $ErrorRecord.Exception.Message
+
+    if ($ErrorRecord.InvocationInfo) {
+        Write-Host ""
+        Write-Host "Location:" -ForegroundColor Yellow
+        Write-Host "  Line: $($ErrorRecord.InvocationInfo.ScriptLineNumber)"
+        Write-Host "  Code: $($ErrorRecord.InvocationInfo.Line.Trim())"
+    }
+
     exit 1
 }
