@@ -20,7 +20,7 @@ error() {
 }
 
 # Check required commands
-for cmd in curl tar install uname mktemp grep awk sed; do
+for cmd in curl tar install uname mktemp grep awk sed head basename; do
     command -v "$cmd" >/dev/null 2>&1 || {
         error "Required command not found: $cmd"
         exit 1
@@ -47,7 +47,6 @@ case "$OS" in
         esac
         ;;
     Darwin)
-        # Detect Apple Silicon, including terminals running under Rosetta.
         if command -v sysctl >/dev/null 2>&1 &&
             [ "$(sysctl -in hw.optional.arm64 2>/dev/null || true)" = "1" ]; then
             TARGET="aarch64-apple-darwin"
@@ -85,7 +84,6 @@ fi
 
 VERSION="${VERSION#v}"
 TAG="v$VERSION"
-
 TARGET_ASSET="pkg-lock-$TARGET.tar.gz"
 BASE_URL="https://github.com/$REPO/releases/download/$TAG"
 
@@ -152,47 +150,71 @@ if [ ! -x "$INSTALL_DIR/pkg-lock" ]; then
     exit 1
 fi
 
+# Add PATH entry to a shell configuration file
+add_export_path() {
+    CONFIG_FILE="$1"
+    PATH_LINE="export PATH=\"$INSTALL_DIR:\$PATH\""
+
+    if ! grep -Fqx "$PATH_LINE" "$CONFIG_FILE" 2>/dev/null; then
+        printf '\n%s\n' "$PATH_LINE" >> "$CONFIG_FILE"
+        info "Added installation directory to $CONFIG_FILE."
+    else
+        info "PATH configuration already exists in $CONFIG_FILE."
+    fi
+}
+
 # Configure shell PATH
 configure_path() {
     SHELL_NAME="$(basename "${SHELL:-sh}")"
 
     case "$SHELL_NAME" in
-        zsh)
-            SHELL_CONFIG="$HOME/.zshrc"
-            ;;
         bash)
-            if [ "$OS" = "Darwin" ]; then
-                SHELL_CONFIG="$HOME/.bash_profile"
+            # Interactive Bash
+            add_export_path "$HOME/.bashrc"
+
+            # Login Bash
+            if [ -f "$HOME/.bash_profile" ]; then
+                add_export_path "$HOME/.bash_profile"
+            elif [ -f "$HOME/.bash_login" ]; then
+                add_export_path "$HOME/.bash_login"
             else
-                SHELL_CONFIG="$HOME/.bashrc"
+                add_export_path "$HOME/.profile"
             fi
+
+            SOURCE_COMMAND='. "$HOME/.bashrc"'
             ;;
+
+        zsh)
+            # Interactive Zsh
+            add_export_path "$HOME/.zshrc"
+
+            # Login Zsh
+            add_export_path "$HOME/.zprofile"
+
+            SOURCE_COMMAND='. "$HOME/.zshrc"'
+            ;;
+
+        fish)
+            FISH_CONFIG="$HOME/.config/fish/config.fish"
+            FISH_LINE="fish_add_path \"$INSTALL_DIR\""
+
+            mkdir -p "$HOME/.config/fish"
+
+            if ! grep -Fqx "$FISH_LINE" "$FISH_CONFIG" 2>/dev/null; then
+                printf '\n%s\n' "$FISH_LINE" >> "$FISH_CONFIG"
+                info "Added installation directory to $FISH_CONFIG."
+            else
+                info "PATH configuration already exists in $FISH_CONFIG."
+            fi
+
+            SOURCE_COMMAND="fish_add_path \"$INSTALL_DIR\""
+            ;;
+
         *)
-            SHELL_CONFIG="$HOME/.profile"
+            add_export_path "$HOME/.profile"
+            SOURCE_COMMAND='. "$HOME/.profile"'
             ;;
     esac
-
-    PATH_LINE="export PATH=\"$INSTALL_DIR:\$PATH\""
-
-    case ":${PATH:-}:" in
-        *":$INSTALL_DIR:"*)
-            info "Installation directory is already in PATH."
-            ;;
-        *)
-            if ! grep -Fqx "$PATH_LINE" "$SHELL_CONFIG" 2>/dev/null; then
-                printf '\n%s\n' "$PATH_LINE" >> "$SHELL_CONFIG"
-                info "Added installation directory to $SHELL_CONFIG."
-            else
-                info "PATH configuration already exists."
-            fi
-            ;;
-    esac
-
-    SOURCE_COMMAND=". \"$SHELL_CONFIG\""
-
-    if [ "$SHELL_NAME" = "fish" ]; then
-        SOURCE_COMMAND="fish_add_path \"$INSTALL_DIR\""
-    fi
 
     printf '\n'
     info "To use pkg-lock in the current terminal, run:"
